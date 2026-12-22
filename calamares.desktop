@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Install arch-for-start
+Comment=Install Arch Linux (KDE Plasma) to disk
+Exec=pkexec calamares
+Icon=calamares
+Terminal=false
+Categories=System;
