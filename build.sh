@@ -51,30 +51,52 @@ sed -i 's/^iso_label=.*/iso_label="ARCH_START"/' "$PROFILE_DIR/profiledef.sh"
 AIROOTFS="$PROFILE_DIR/airootfs"
 mkdir -p "$AIROOTFS/etc/calamares/modules" \
          "$AIROOTFS/etc/sddm.conf.d" \
+         "$AIROOTFS/etc/sudoers.d" \
          "$AIROOTFS/etc/polkit-1/rules.d" \
          "$AIROOTFS/etc/skel/Desktop" \
+         "$AIROOTFS/usr/local/bin" \
          "$AIROOTFS/usr/share/applications" \
          "$AIROOTFS/etc/systemd/system/multi-user.target.wants"
 
-# Конфиги и ярлык Calamares (в меню и на рабочий стол через /etc/skel)
+# Конфиги и ярлык Calamares (попадёт и в меню, и на рабочий стол через /etc/skel)
 cp calamares/settings.conf "$AIROOTFS/etc/calamares/settings.conf"
 cp calamares/modules/*.conf "$AIROOTFS/etc/calamares/modules/"
 install -m 755 calamares.desktop "$AIROOTFS/usr/share/applications/calamares.desktop"
 install -m 755 calamares.desktop "$AIROOTFS/etc/skel/Desktop/calamares.desktop"
 
-# Создаём недостающие группы в airootfs перед useradd --root
-for grp in wheel network video audio storage optical lp scanner input; do
-  if ! grep -q "^${grp}:" "$AIROOTFS/etc/group"; then
-    groupadd --root "$AIROOTFS" -r "$grp"
-  fi
-done
+# Скрипт создания live-пользователя на старте (поверх установленных пакетов и групп)
+cat > "$AIROOTFS/usr/local/bin/setup-live-user.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
 
-# Live-пользователь live (UID/GID 1000, пустой пароль, домашний каталог из /etc/skel)
-useradd --root "$AIROOTFS" -m -u 1000 -U \
-  -G wheel,network,video,audio,storage,optical,lp,scanner,input \
-  -s /bin/bash live
-passwd --root "$AIROOTFS" -d live
-chown -R 1000:1000 "$AIROOTFS/home/live"
+if ! id -u live >/dev/null 2>&1; then
+  GROUPS_LIST=""
+  for grp in wheel network video audio storage optical lp scanner input; do
+    if getent group "$grp" >/dev/null 2>&1; then
+      GROUPS_LIST="${GROUPS_LIST:+${GROUPS_LIST},}${grp}"
+    fi
+  done
+
+  useradd -m -u 1000 -U ${GROUPS_LIST:+-G "$GROUPS_LIST"} -s /bin/bash live
+  passwd -d live
+fi
+EOF
+chmod 755 "$AIROOTFS/usr/local/bin/setup-live-user.sh"
+
+cat > "$AIROOTFS/etc/systemd/system/setup-live-user.service" <<'EOF'
+[Unit]
+Description=Create live user before SDDM
+Before=display-manager.service systemd-user-sessions.service
+After=local-fs.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/setup-live-user.sh
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target
+EOF
 
 echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > "$AIROOTFS/etc/sudoers.d/wheel"
 chmod 440 "$AIROOTFS/etc/sudoers.d/wheel"
@@ -100,11 +122,13 @@ EOF
 # Убираем автологин root в tty1, чтобы не конфликтовал с SDDM
 rm -rf "$AIROOTFS/etc/systemd/system/getty@tty1.service.d"
 
-# Фиксируем права в profiledef.sh (mkarchiso применяет их при сборке squashfs)
-if ! grep -q '"/home/live"' "$PROFILE_DIR/profiledef.sh"; then
-  sed -i '/^file_permissions=(/a \  ["/etc/sudoers.d/wheel"]="0:0:440"\n  ["/home/live"]="1000:1000:755"\n  ["/home/live/Desktop"]="1000:1000:755"\n  ["/home/live/Desktop/calamares.desktop"]="1000:1000:755"' "$PROFILE_DIR/profiledef.sh"
+# Права в profiledef.sh
+if ! grep -q '"/etc/sudoers.d/wheel"' "$PROFILE_DIR/profiledef.sh"; then
+  sed -i '/^file_permissions=(/a \  ["/etc/sudoers.d/wheel"]="0:0:440"\n  ["/usr/local/bin/setup-live-user.sh"]="0:0:755"' "$PROFILE_DIR/profiledef.sh"
 fi
 
+ln -sf /etc/systemd/system/setup-live-user.service \
+  "$AIROOTFS/etc/systemd/system/multi-user.target.wants/setup-live-user.service"
 ln -sf /usr/lib/systemd/system/NetworkManager.service \
   "$AIROOTFS/etc/systemd/system/multi-user.target.wants/NetworkManager.service"
 ln -sf /usr/lib/systemd/system/sddm.service \
