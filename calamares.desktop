@@ -3,7 +3,7 @@ Type=Application
 Version=1.0
 Name=Install arch-for-start
 Comment=Install Arch Linux (KDE Plasma) to disk
-Exec=pkexec calamares
+Exec=sh -c 'pkexec env DISPLAY="$DISPLAY" XAUTHORITY="$XAUTHORITY" WAYLAND_DISPLAY="$WAYLAND_DISPLAY" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" calamares'
 Icon=calamares
 Terminal=false
 Categories=System;
